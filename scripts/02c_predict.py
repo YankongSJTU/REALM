@@ -66,7 +66,7 @@ def main():
     proto = PROTOCOLS[a.protocol]
     tr = importlib.import_module("02_train_fold")
     model = tr.build_model(a.arch, a.encoder, 1, proto.n_classes + proto.n_boundaries, False)     # label head + one heatmap per boundary
-    state = torch.load(a.ckpt, map_location="cpu")
+    state = torch.load(a.ckpt, map_location="cpu", weights_only=True)
     model.load_state_dict(state)
     model.to(device)
     files = sorted(Path(a.data).glob("*.npz")) if not a.subjects else [Path(a.data) / f"{s}.npz" for s in a.subjects]
