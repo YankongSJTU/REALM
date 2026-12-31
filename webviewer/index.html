@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数字眼 · 视网膜层状生物力学交互可视化</title>
+<style>
+  :root { --bg: #0f1317; --panel: #171c22; --line: #2a323b; --txt: #e6e9ee; --dim: #9aa5b1; --acc: #5fd3ff; --warn: #ffb347; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--txt); font: 14px/1.45 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .3px; }
+  header h1 small { color: var(--dim); font-weight: 400; margin-left: 10px; font-size: 12px; }
+  select, button { background: #0b0e11; color: var(--txt); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
+  button:hover, select:hover { border-color: var(--acc); }
+  button.on { background: #16384a; border-color: var(--acc); color: var(--acc); }
+  main { display: grid; grid-template-columns: minmax(640px, 1fr) 360px; gap: 14px; padding: 14px 18px; align-items: start; }
+  #view { position: relative; background: #000; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  canvas#cv { display: block; width: 100%; height: auto; }
+  #loading { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; color: var(--dim); background: rgba(0,0,0,.55); font-size: 15px; }
+  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  aside h2 { font-size: 13px; margin: 4px 0 8px; color: var(--dim); text-transform: uppercase; letter-spacing: 1px; font-weight: 600; }
+  .row { display: grid; grid-template-columns: 96px 1fr 96px; align-items: center; gap: 8px; margin: 6px 0; }
+  .row label { color: var(--txt); }
+  .row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--acc); }
+  input[type=range] { width: 100%; accent-color: var(--acc); }
+  .toggles { display: flex; flex-wrap: wrap; gap: 6px 10px; margin: 8px 0; }
+  .toggles label, .modes label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--txt); }
+  .modes { display: flex; flex-wrap: wrap; gap: 6px; }
+  .modes label { border: 1px solid var(--line); border-radius: 14px; padding: 3px 10px; font-size: 13px; }
+  .modes input { display: none; }
+  .modes label:has(input:checked) { border-color: var(--acc); color: var(--acc); background: #16384a; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .card { background: #0b0e11; border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; }
+  .card .k { color: var(--dim); font-size: 12px; }
+  .card .v { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .card .v small { font-size: 11px; color: var(--dim); font-weight: 400; margin-left: 3px; }
+  table.layers { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 12.5px; }
+  table.layers td { padding: 2px 0; }
+  table.layers td.bar { width: 46%; }
+  .bar-track { position: relative; height: 10px; background: #0b0e11; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+  .bar-fill { position: absolute; top: 0; bottom: 0; background: var(--acc); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.sw i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  canvas#chart { width: 100%; height: 170px; display: block; margin-top: 4px; }
+  footer { padding: 8px 18px 16px; color: var(--dim); font-size: 12px; line-height: 1.5; }
+  footer b { color: var(--txt); }
+  .animbar { height: 4px; background: #0b0e11; border-radius: 2px; margin: 4px 0 8px; overflow: hidden; }
+  .animbar div { height: 100%; width: 0; background: var(--acc); }
+  #eff { color: var(--warn); font-variant-numeric: tabular-nums; font-size: 12.5px; min-height: 17px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>数字眼 · 视网膜层状生物力学交互可视化 <small>OCT B-scan → 分层网格 → 有限元（2D 平面应变）</small></h1>
+  <select id="case" title="病例"></select>
+  <span id="caseinfo" style="color:var(--dim);font-size:12.5px"></span>
+</header>
+<main>
+  <section id="view">
+    <canvas id="cv"></canvas>
+    <div id="loading">正在加载几何数据…</div>
+  </section>
+  <aside>
+    <h2>怎么看这张图</h2>
+    <canvas id="orient"></canvas>
+    <div id="orient_txt" style="font-size:12px;color:var(--dim);line-height:1.5;margin:2px 0 6px"></div>
+    <h2>载荷</h2>
+    <div class="row"><label>眼压 IOP</label><input id="iop" type="range" min="0" max="60" step="0.5" value="15"><output id="iop_v"></output></div>
+    <div class="row" id="row_csf" style="display:none"><label>脑脊液压 CSFP</label><input id="csf" type="range" min="0" max="30" step="0.5" value="10"><output id="csf_v"></output></div>
+    <div class="row" id="row_str"><label>轴向拉伸</label><input id="str" type="range" min="0" max="20" step="0.5" value="0"><output id="str_v"></output></div>
+    <div class="row" id="row_erm"><label>前膜收缩 (ERM)</label><input id="erm" type="range" min="0" max="20" step="0.5" value="0"><output id="erm_v"></output></div>
+    <div class="btns">
+      <button id="play_cycle">▶ 加载循环</button>
+      <button id="play_sweep">▶ 眼压扫描 5→45</button>
+      <button id="stop">■ 停止</button>
+      <button id="reset">重置</button>
+      <button id="png">保存 PNG</button>
+    </div>
+    <div class="animbar"><div id="animfill"></div></div>
+    <div id="eff"></div>
+
+    <h2>显示</h2>
+    <div class="row"><label>位移放大</label><input id="exag" type="range" min="0" max="100" step="1" value="55"><output id="exag_v"></output></div>
+    <div class="modes" id="modes">
+      <label><input type="radio" name="mode" value="layer" checked><span id="lbl_layer">分层</span></label>
+      <label><input type="radio" name="mode" value="tmax">最大剪应力 τ<sub>max</sub></label>
+      <label><input type="radio" name="mode" value="gmax"><span id="lbl_gmax">最大剪应变</span></label>
+      <label><input type="radio" name="mode" value="eyy"><span id="lbl_eyy">轴向应变 ε<sub>yy</sub></span></label>
+      <label><input type="radio" name="mode" value="vm">von Mises</label>
+      <label><input type="radio" name="mode" value="disp">位移 |u|</label>
+    </div>
+    <div class="toggles">
+      <label id="tg_img"><input type="checkbox" id="show_img" checked> 叠加 OCT 图像</label>
+      <label><input type="checkbox" id="show_ref" checked> 原始轮廓（虚线）</label>
+      <label id="tg_scl"><input type="checkbox" id="show_sclera" checked> 显示脉络膜/巩膜</label>
+      <label id="tg_full" style="display:none"><input type="checkbox" id="show_full"> 显示完整模型 (r ≤ 4.5 mm)</label>
+    </div>
+
+    <h2 id="res_title">结果（中心 ±1.5 mm 窗口）</h2>
+    <div class="cards">
+      <div class="card"><div class="k" id="k_ret">视网膜厚度变化</div><div class="v" id="r_ret">–</div></div>
+      <div class="card"><div class="k" id="k_ilm">ILM 中心位移</div><div class="v" id="r_ilm">–</div></div>
+      <div class="card"><div class="k" id="k_if">层间剪切峰值</div><div class="v" id="r_if">–</div><div class="k" id="r_if_b"></div></div>
+      <div class="card"><div class="k" id="k_cyst">囊壁剪切峰值</div><div class="v" id="r_cyst">–</div></div>
+      <div class="card"><div class="k" id="k_gmax">视网膜内最大剪应变</div><div class="v" id="r_gmax">–</div></div>
+      <div class="card"><div class="k" id="k_ch">脉络膜 / 巩膜厚度变化</div><div class="v" id="r_ch">–</div></div>
+    </div>
+    <table class="layers" id="layertable"></table>
+    <h2 id="chart_title" style="margin-top:10px">厚度变化 – 眼压（当前拉伸 / ERM 设定）</h2>
+    <canvas id="chart"></canvas>
+  </aside>
+</main>
+<footer>
+  <b>模型</b>：OCT B-scan 上的 7 层视网膜（+ 囊样液体）与虚拟脉络膜、巩膜，各层线弹性、平面应变；眼压作用于 ILM，眼压同时引起巩膜薄膜应变（Laplace 关系）作为远场位移，轴向拉伸为附加远场应变，前膜为 ILM 上收缩的杆单元（宽 2 mm，EA = 100 kPa·mm）。
+  线弹性 ⇒ 任意载荷组合是单位响应的精确线性叠加（与直接求解一致，相对误差 &lt; 1e-6）。<b>材料参数为先验量级估计、未经标定</b>；真实位移为微米量级，图中按"位移放大"倍数显示，厚度变化读数为真实值。
+  位移放大倍数过大时，塌缩成近乎零厚度的薄单元（如中心凹处）会出现上下穿插；自动模式已限制在不穿插的范围内，手动超过时标签会提示。
+  本工具用于展示模型的力学响应趋势，不是临床预测。
+</footer>
+
+<script src="core.js"></script>
+<script src="data/index.js"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const PX = 11;                                       // canvas margins (css px)
+  const CBW = 150;                                     // right margin for colorbar / legend
+  const LAYER_ORDER = [];
+
+  // ------------------------------------------------------------------ state
+  const S = { case: null, c: null, st: null, img: null, p: 15, s: 0, a: 0, csf: 10, exag: 9, exagAuto: true, mode: 'layer',
+              showImg: true, showRef: true, showSclera: true, full: false, anim: null, dirty: true, sc: null, loadT: 0, _effP: null, _effC: null };
+
+  // ------------------------------------------------------------------ data loading
+  function loadCase(id) {
+    $('loading').style.display = 'flex';
+    const hdr = window.DE_DATA && window.DE_DATA[id];
+    if (hdr) return finishLoad(hdr);
+    const sc = document.createElement('script');
+    sc.src = 'data/' + id + '.js';
+    sc.onload = () => finishLoad(window.DE_DATA[id]);
+    sc.onerror = () => { $('loading').textContent = '无法读取 data/' + id + '.js（请通过本地服务器或保持 data 目录完整）'; };
+    document.head.appendChild(sc);
+  }
+  function finishLoad(hdr) {
+    const c = DE.decode(hdr);
+    S.c = c; S.case = hdr; S.st = DE.newState(c);
+    const onh = c.kind === 'onh';
+    $('row_csf').style.display = onh ? '' : 'none'; $('row_str').style.display = onh ? 'none' : ''; $('row_erm').style.display = onh ? 'none' : '';
+    $('tg_img').style.display = onh ? 'none' : ''; $('tg_scl').style.display = onh ? 'none' : ''; $('tg_full').style.display = onh ? '' : 'none';
+    $('lbl_layer').textContent = onh ? '分区' : '分层'; $('lbl_gmax').innerHTML = onh ? '主应变 ε<sub>1</sub>' : '最大剪应变';
+    $('lbl_eyy').innerHTML = onh ? '轴向应变 ε<sub>zz</sub>' : '轴向应变 ε<sub>yy</sub>';
+    $('res_title').textContent = onh ? '筛板 / 视神经头指标' : '结果（中心 ±1.5 mm 窗口）';
+    $('chart_title').textContent = onh ? '筛板后移 – 眼压（三条线：CSFP 0 / 当前 / 20 mmHg）' : '厚度变化 – 眼压（当前拉伸 / ERM 设定）';
+    const K = onh ? { ret: '跨筛板压差 TLP (IOP − CSFP)', ilm: '筛板后移（相对巩膜管边缘）', if: '筛板主应变 ε₁ 峰值', cyst: '筛板剪应力 τmax 峰值', gmax: '筛板插入区剪应力峰值', ch: '筛板 ε₁ 均值 / 筛板前组织 ε₁ 峰值' }
+                  : { ret: '视网膜厚度变化', ilm: 'ILM 中心位移', if: '层间剪切峰值', cyst: '囊壁剪切峰值', gmax: '视网膜内最大剪应变', ch: '脉络膜 / 巩膜厚度变化' };
+    for (const k in K) $('k_' + k).textContent = K[k];
+    drawOrientation(onh);
+    if (onh) { regionCentroids(); S.img = null; $('loading').style.display = 'none'; }
+    else {
+      const img = new Image();
+      img.onload = () => { S.img = img; $('loading').style.display = 'none'; S.dirty = true; };
+      img.src = 'data:image/png;base64,' + hdr.image_png;
+    }
+    $('caseinfo').textContent = onh ? `${hdr.group} · ${hdr.geometry} · 线弹性轴对称 Q4 单元 · ${c.N.toLocaleString()} 节点`
+      : `${hdr.group} · B-scan ${hdr.slice} · 几何：${hdr.geometry} · 轴向 ${ (hdr.ax_mm*1e3).toFixed(2)} µm/px，横向 ${(hdr.lat_mm*1e3).toFixed(1)} µm/px · ${c.N.toLocaleString()} 节点`;
+    S.dirty = true;
+  }
+  function regionCentroids() {                       // label positions: mean (r, z) of each region's elements
+    const c = S.c, acc = {};
+    for (let e = 0; e < c.M; e++) { const r = c.layer[e], n0 = c.elems[4 * e]; (acc[r] = acc[r] || [0, 0, 0]); acc[r][0] += c.arr.X[n0]; acc[r][1] += c.arr.Y0[n0]; acc[r][2]++; }
+    S.cent = acc;
+  }
+
+  // ------------------------------------------------------------------ controls
+  const exagFromSlider = v => v === 0 ? 1 : Math.pow(10, v / 100 * Math.log10(60));   // 1 … 60, log
+  function bindSlider(id, key, fmt, after) {
+    const el = $(id), out = $(id + '_v');
+    const upd = () => { S[key] = key === 'exag' ? exagFromSlider(+el.value) : +el.value; out.textContent = fmt(S[key]); S.dirty = true; if (after) after(); };
+    el.addEventListener('input', () => { if (key === 'exag') S.exagAuto = false; upd(); }); upd();
+    return upd;
+  }
+  bindSlider('iop', 'p', v => v.toFixed(1) + ' mmHg');
+  bindSlider('csf', 'csf', v => v.toFixed(1) + ' mmHg');
+  bindSlider('str', 's', v => v.toFixed(1) + ' %', () => { S.s /= 100; });
+  bindSlider('erm', 'a', v => v.toFixed(1) + ' %', () => { S.a /= 100; });
+  const exagUpd = bindSlider('exag', 'exag', v => (S.exagAuto ? '×' + v.toFixed(1) + '（自动）' : '×' + (v < 10 ? v.toFixed(1) : v.toFixed(0))));
+  $('modes').addEventListener('change', e => { S.mode = e.target.value; S.dirty = true; });
+  for (const [id, key] of [['show_img', 'showImg'], ['show_ref', 'showRef'], ['show_sclera', 'showSclera']])
+    $(id).addEventListener('change', e => { S[key] = e.target.checked; S.dirty = true; });
+  $('stop').addEventListener('click', () => { S.anim = null; S.dirty = true; });
+  $('show_full').addEventListener('change', e => { S.full = e.target.checked; S.dirty = true; });
+  $('reset').addEventListener('click', () => { S.anim = null; $('iop').value = 15; $('str').value = 0; $('erm').value = 0; $('csf').value = 10; $('exag').value = 55; S.exagAuto = true;
+    ['iop', 'str', 'erm', 'csf', 'exag'].forEach(id => $(id).dispatchEvent(new Event('input'))); S.exagAuto = true; exagUpd(); });
+  $('play_cycle').addEventListener('click', () => { S.anim = { mode: 'cycle', t0: performance.now() }; S.dirty = true; });
+  $('play_sweep').addEventListener('click', () => { S.anim = { mode: 'sweep', t0: performance.now() }; S.dirty = true; });
+  $('png').addEventListener('click', () => { const a = document.createElement('a'); a.download = (S.case ? S.case.id : 'view') + '.png'; a.href = $('cv').toDataURL('image/png'); a.click(); });
+  window.DE_CASES.forEach(cs => { const o = document.createElement('option'); o.value = cs.id; o.textContent = cs.label; $('case').appendChild(o); });
+  $('case').addEventListener('change', e => loadCase(e.target.value));
+
+  // animation factor: triangle 0→1 (2.5 s), hold (0.8 s), 1→0 (2.5 s)
+  function animFactor(now) {
+    if (!S.anim) return { f: 1, active: false };
+    const T = 5.8, t = ((now - S.anim.t0) / 1000) % T;
+    let f; if (t < 2.5) f = t / 2.5; else if (t < 3.3) f = 1; else f = 1 - (t - 3.3) / 2.5;
+    return { f: Math.max(0, Math.min(1, f)), active: true };
+  }
+  function effective(now) {
+    const { f, active } = animFactor(now);
+    const onh = S.c && S.c.kind === 'onh', s = onh ? S.csf : S.s;
+    if (!active) return { p: S.p, s, a: S.a, f: 1, active: false };
+    if (S.anim.mode === 'cycle') return { p: S.p * f, s: s * f, a: S.a * f, f, active: true };
+    return { p: 5 + 40 * f, s, a: S.a, f, active: true };
+  }
+
+  // ------------------------------------------------------------------ canvas
+  const cv = $('cv'), ctx = cv.getContext('2d');
+  function layout() {
+    const c = S.c, W = c.npr, H = S.case.image_shape[0];
+    const cssW = Math.max(640, $('view').clientWidth || 900), S_ = (cssW - 2 * PX - CBW) / W;
+    const cssH = H * S_ + 2 * PX;
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr);
+    cv.style.height = cssH + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { W, H, Sc: S_, dpr };
+  }
+  const fmtPa = v => v >= 1000 ? (v / 1000).toFixed(2) + ' kPa' : v.toFixed(v >= 100 ? 0 : 1) + ' Pa';
+
+  function fieldFor(mode, c, st, e) {
+    const M = c.M, sig = st.sig, eps = st.eps;
+    switch (mode) {
+      case 'tmax': { const a = (sig[e] - sig[M + e]) / 2, b = sig[2 * M + e]; return 1e3 * Math.sqrt(a * a + b * b); }
+      case 'gmax': return 100 * Math.hypot(eps[e] - eps[M + e], eps[2 * M + e]);
+      case 'eyy': return 100 * eps[M + e];
+      case 'vm': { const x = sig[e], y = sig[M + e], xy = sig[2 * M + e]; return Math.sqrt(Math.max(0, x * x + y * y - x * y + 3 * xy * xy)); }
+      default: return 0;
+    }
+  }
+  const MODE_INFO = {
+    layer: { signed: false, unit: '' }, tmax: { signed: false, unit: 'Pa', label: '最大剪应力 τmax' },
+    gmax: { signed: false, unit: '%', label: '最大剪应变' }, eyy: { signed: true, unit: '%', label: '轴向应变 εyy（负 = 压缩）' },
+    vm: { signed: false, unit: 'kPa', label: 'von Mises 应力' }, disp: { signed: false, unit: 'µm', label: '位移 |u|（真实值）' }
+  };
+
+  // largest exaggeration before consecutive node rows overlap (k * |du_y| > row spacing); the outermost
+  // columns are skipped because the virtual sclera has a known displacement oscillation there
+  function maxExaggeration(c, u) {
+    const npr = c.npr, R = c.R, Y0 = c.arr.Y0, c0 = Math.min(6, c.nx - 1); let km = Infinity;
+    for (let cc = c0; cc <= c.nx - c0; cc++) for (let r = 0; r < R; r++) {
+      const n0 = r * npr + cc, dy = Y0[n0 + npr] - Y0[n0], du = Math.abs(u[2 * (n0 + npr) + 1] - u[2 * n0 + 1]);
+      if (du > 1e-12 && dy / du < km) km = dy / du;
+    }
+    return km;
+  }
+
+  // element fills go to an opaque offscreen canvas and are composited with one alpha, so that
+  // adjacent quads leave no seams (the usual half-transparent tiling artifact)
+  function overlay(L) {
+    const ov = S.ov || (S.ov = document.createElement('canvas'));
+    if (ov.width !== cv.width || ov.height !== cv.height) { ov.width = cv.width; ov.height = cv.height; }
+    const g = ov.getContext('2d'); g.setTransform(L.dpr, 0, 0, L.dpr, 0, 0); g.clearRect(0, 0, cv.width, cv.height);
+    return { ov, g };
+  }
+  function composite(g, ov, alpha) { ctx.globalAlpha = alpha; ctx.drawImage(ov, 0, 0, cv.width / g.getTransform().a, cv.height / g.getTransform().a); ctx.globalAlpha = 1; }
+
+  function draw(now) {
+    const c = S.c; if (!c) return;
+    if (c.kind === 'onh') { drawOnh(now); return; }
+    const L = layout(), hdr = S.case, npr = c.npr, R = c.R, nx = c.nx, M = c.M;
+    const eff = effective(now), st = DE.combine(c, eff.p, eff.s, eff.a, S.st);
+    const u = st.u, X = c.arr.X, Y0 = c.arr.Y0, ax = hdr.ax_mm, lat = hdr.lat_mm;
+    const sx = L.Sc / lat, sy = L.Sc / ax;                      // canvas px per mm
+    const nl0 = c.nLayers, rRet0 = hdr.boundary_row[nl0], lastRow0 = S.showSclera ? R : rRet0;
+    // automatic exaggeration: largest vertical displacement of the displayed rows -> ~7 % of the image height
+    let k = S.exag;
+    const kMax = maxExaggeration(c, u), kCap = Math.max(1, 0.9 * kMax);
+    if (S.exagAuto) {
+      let md = 0;
+      for (let n = 0; n <= lastRow0 * npr + npr - 1; n++) { const d = Math.abs(u[2 * n + 1]); if (d > md) md = d; }
+      k = Math.min(kCap, 60, Math.max(1, 0.07 * L.H * L.Sc / Math.max(md * sy, 1e-12)));
+      $('exag').value = Math.round(100 * Math.log10(k) / Math.log10(60));
+      $('exag_v').textContent = '×' + (k < 10 ? k.toFixed(1) : k.toFixed(0)) + '（自动' + (k >= kCap && kCap < 60 ? '，已按网格不穿插限幅' : '') + '）';
+    } else if (k > kMax) {
+      $('exag_v').textContent = '×' + k.toFixed(0) + ' > ×' + kMax.toFixed(1) + ' ⚠'; $('exag_v').style.color = '#ffb347';
+    } else { $('exag_v').textContent = '×' + (k < 10 ? k.toFixed(1) : k.toFixed(0)); $('exag_v').style.color = ''; }
+    const px = (x, ux) => PX + (x + k * ux) * sx, py = (y, uy) => PX + (y + k * uy) * sy;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.imageSmoothingEnabled = true;
+
+    const nl = c.nLayers, brow = hdr.boundary_row, rRetBot = brow[nl], rChBot = c.choroidRows[1], rScBot = c.scleraRows[1];
+    const lastRow = S.showSclera ? R : rRetBot;
+
+    // ---- OCT image, warped column-wise in 4 bands (vitreous / retina / choroid / sclera)
+    if (S.showImg && S.img) {
+      // 1) undeformed scan as the background, 2) vitreous texture filling everything above the deformed ILM,
+      // 3) tissue bands warped column-wise -- nothing is ever left black and no ghost of the original retina stays
+      ctx.drawImage(S.img, PX, PX, npr * L.Sc, L.H * L.Sc);
+      const ilm = []; let yMaxIlm = 0, yMinIlm0 = Infinity;
+      for (let cc = 0; cc < npr; cc++) {
+        const x = PX + (cc + k * u[2 * cc] / lat) * L.Sc, y = PX + (Y0[cc] / ax + k * u[2 * cc + 1] / ax) * L.Sc;
+        ilm.push([x, y]); if (y > yMaxIlm) yMaxIlm = y; if (Y0[cc] / ax < yMinIlm0) yMinIlm0 = Y0[cc] / ax;
+      }
+      ctx.save(); ctx.beginPath(); ctx.moveTo(PX - 5, 0); for (const [x, y] of ilm) ctx.lineTo(x, y); ctx.lineTo(PX + npr * L.Sc + 5, 0); ctx.closePath(); ctx.clip();
+      // vitreous texture tiled at native scale (source rows between the saturated top band and the highest ILM)
+      const y0v = Math.min(30, Math.max(0, (yMinIlm0 - 10) / 3)), yv = Math.max(8, yMinIlm0 - 10 - y0v);
+      for (let ty = -yv * L.Sc; ty < yMaxIlm + 2; ty += yv * L.Sc) ctx.drawImage(S.img, 0, y0v, npr, yv, PX, ty, npr * L.Sc, yv * L.Sc);
+      ctx.restore();
+      const bands = [[0, rRetBot], [rRetBot, rChBot], [rChBot, R]];
+      for (let cc = 0; cc < npr; cc++) {
+        for (const [ra, rb] of bands) {
+          const na = ra * npr + cc, nb = rb * npr + cc;
+          const ya = Y0[na] / ax, yb = rb === R ? L.H : Y0[nb] / ax;
+          const da = k * u[2 * na + 1] / ax, db = rb === R ? 0 : k * u[2 * nb + 1] / ax;
+          const ux = k * u[2 * na] / lat;
+          const uxNext = cc < nx ? k * u[2 * (na + 1)] / lat : ux;        // strip width reaches the next shifted column
+          const dw = Math.max(L.Sc, (1 + uxNext - ux) * L.Sc) + 0.6;
+          if (yb - ya < 0.05 || yb - ya + db - da <= 0) continue;
+          ctx.drawImage(S.img, cc, ya, 1, yb - ya, PX + (cc + ux) * L.Sc, PX + (ya + da) * L.Sc, dw, (yb - ya + db - da) * L.Sc);
+        }
+      }
+      if (!S.showSclera) { ctx.fillStyle = 'rgba(0,0,0,0.85)'; const yy = py(Y0[rRetBot * npr + c.jc], u[2 * (rRetBot * npr + c.jc) + 1]); ctx.fillRect(0, yy, PX + npr * L.Sc, cv.height); }
+    }
+
+    // ---- element colouring
+    const mode = S.mode, info = MODE_INFO[mode];
+    let vals = null, vDisp = 1;
+    if (mode !== 'layer') {
+      vals = new Float32Array(M);
+      let vmax = 0, nRet = 0;
+      for (let e = 0; e < M; e++) {
+        let v;
+        if (mode === 'disp') { const n0 = (Math.floor(e / nx)) * npr + (e % nx); v = 1e3 * Math.hypot((u[2 * n0] + u[2 * n0 + 2]) / 2, (u[2 * n0 + 1] + u[2 * n0 + 3]) / 2); }
+        else v = fieldFor(mode, c, st, e);
+        if (info.signed) v = Math.abs(v);
+        vals[e] = v;
+        if (e < rRet0 * nx) { nRet++; if (v > vmax) vmax = v; }       // display range from the retinal elements only
+      }
+      // 99th percentile of |v| in the retina as the display maximum (choroid / sclera saturate)
+      const nb = 64, hist = new Int32Array(nb);
+      for (let e = 0; e < rRet0 * nx; e++) hist[Math.min(nb - 1, Math.floor(vals[e] / vmax * nb))]++;
+      let acc = 0, target = 0.99 * nRet, bmax = nb - 1;
+      for (let b = 0; b < nb; b++) { acc += hist[b]; if (acc >= target) { bmax = b; break; } }
+      vDisp = Math.max(vmax * (bmax + 1) / nb, 1e-12);
+    }
+    const NB = 32, paths = [], vpaths = [];
+    for (let i = 0; i < NB; i++) { paths.push(new Path2D()); vpaths.push(new Path2D()); }
+    const layerPaths = {};
+    const lcOf = lid => DE.LAYER_COLORS[hdr.layers[lid]] || (lid === hdr.fluid_id ? DE.LAYER_COLORS.FLUID : lid === hdr.choroid_id ? DE.LAYER_COLORS.CHOROID : DE.LAYER_COLORS.SCLERA);
+    for (let e = 0; e < M; e++) {
+      const row = Math.floor(e / nx), cc = e % nx;
+      if (row >= lastRow) break;
+      const n0 = row * npr + cc, n1 = n0 + 1, n3 = n0 + npr, n2 = n3 + 1;
+      let path;
+      if (mode === 'layer') {
+        let lid = c.layer[e];
+        if (!layerPaths[lid]) layerPaths[lid] = new Path2D();
+        path = layerPaths[lid];
+      } else {
+        const v = info.signed ? fieldFor(mode, c, st, e) : vals[e];
+        let idx;
+        if (info.signed) idx = Math.max(0, Math.min(NB - 1, Math.floor((v / vDisp + 1) / 2 * NB)));
+        else idx = Math.max(0, Math.min(NB - 1, Math.floor(v / vDisp * NB)));
+        path = row < rRetBot ? paths[idx] : vpaths[idx];          // virtual choroid / sclera drawn dimmed
+      }
+      path.moveTo(px(X[n0], u[2 * n0]), py(Y0[n0], u[2 * n0 + 1]));
+      path.lineTo(px(X[n1], u[2 * n1]), py(Y0[n1], u[2 * n1 + 1]));
+      path.lineTo(px(X[n2], u[2 * n2]), py(Y0[n2], u[2 * n2 + 1]));
+      path.lineTo(px(X[n3], u[2 * n3]), py(Y0[n3], u[2 * n3 + 1]));
+      path.closePath();
+    }
+    const { ov, g: og } = overlay(L);
+    if (mode === 'layer') {
+      for (const lid in layerPaths) { og.fillStyle = lcOf(+lid); og.fill(layerPaths[lid]); }
+      composite(og, ov, S.showImg ? 0.55 : 0.95);
+    } else {
+      for (let i = 0; i < NB; i++) {
+        const col = info.signed ? DE.diverging(-1 + 2 * (i + 0.5) / NB) : DE.turbo(i / (NB - 1));
+        og.fillStyle = ctx.fillStyle = `rgb(${(col[0] * 255) | 0},${(col[1] * 255) | 0},${(col[2] * 255) | 0})`;
+        ctx.globalAlpha = 0.25; ctx.fill(vpaths[i]);
+        og.fill(paths[i]);
+      }
+      composite(og, ov, 0.72);
+    }
+
+    // ---- fluid outline (field modes), boundaries, ERM, arrows
+    if (mode !== 'layer' && hdr.reference.iop15.cyst_wall_taumax_peak_Pa > 0) {
+      const fp = new Path2D();
+      for (let e = 0; e < M; e++) { if (!c.fluid[e]) continue; const row = Math.floor(e / nx), cc = e % nx, n0 = row * npr + cc;
+        fp.moveTo(px(X[n0], u[2 * n0]), py(Y0[n0], u[2 * n0 + 1])); fp.lineTo(px(X[n0 + 1], u[2 * n0 + 2]), py(Y0[n0 + 1], u[2 * n0 + 3])); }
+      ctx.strokeStyle = 'rgba(120,180,255,0.9)'; ctx.lineWidth = 1; ctx.stroke(fp);
+    }
+    const lastB = S.showSclera ? brow.length : nl;
+    if (S.showRef) {
+      ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(200,200,200,0.55)'; ctx.lineWidth = 1;
+      for (let b = 0; b <= lastB; b++) { const r = brow[b]; ctx.beginPath(); for (let cc = 0; cc < npr; cc++) { const n = r * npr + cc; const x = PX + X[n] * sx, y = PX + Y0[n] * sy; cc ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.92)'; ctx.lineWidth = 1.3; ctx.lineJoin = 'round';
+    for (let b = 0; b <= lastB; b++) { const r = brow[b]; ctx.beginPath();
+      for (let cc = 0; cc < npr; cc++) { const n = r * npr + cc; const x = px(X[n], u[2 * n]), y = py(Y0[n], u[2 * n + 1]); cc ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); }
+    // ERM membrane
+    if (eff.a > 0) {
+      ctx.strokeStyle = '#ffb347'; ctx.lineWidth = 3.5; ctx.beginPath(); let first = true;
+      for (let cc = 0; cc < npr; cc++) { const x = X[cc]; if (Math.abs(x - hdr.x_center_mm) > hdr.erm_half_mm) continue; const xx = px(X[cc], u[2 * cc]), yy = py(Y0[cc], u[2 * cc + 1]) - 2; first ? ctx.moveTo(xx, yy) : ctx.lineTo(xx, yy); first = false; }
+      ctx.stroke();
+    }
+    // load arrows
+    const arrow = (x0, y0, x1, y1, col, w) => { const ang = Math.atan2(y1 - y0, x1 - x0), hl = 7; ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = w;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x1, y1);
+      ctx.lineTo(x1 - hl * Math.cos(ang - 0.45), y1 - hl * Math.sin(ang - 0.45)); ctx.lineTo(x1 - hl * Math.cos(ang + 0.45), y1 - hl * Math.sin(ang + 0.45)); ctx.closePath(); ctx.fill(); };
+    if (eff.p > 0.2) { const len = 14 + 46 * eff.p / 60; ctx.globalAlpha = 0.85;
+      for (let cc = 24; cc < npr - 24; cc += 36) { const x = px(X[cc], u[2 * cc]), y = py(Y0[cc], u[2 * cc + 1]); arrow(x, y - len - 6, x, y - 6, '#5fd3ff', 1.6); }
+      ctx.globalAlpha = 1; ctx.fillStyle = '#5fd3ff'; ctx.font = '12px sans-serif'; ctx.fillText(`IOP ${eff.p.toFixed(1)} mmHg`, PX + 8, PX + 14); }
+    if (eff.s > 0.002) { const len = 10 + 50 * eff.s / 0.2, yMid = py(Y0[Math.floor(rRetBot / 2) * npr + c.jc], u[2 * (Math.floor(rRetBot / 2) * npr + c.jc) + 1]);
+      ctx.globalAlpha = 0.85; arrow(PX + 4, yMid, PX + 4 + len, yMid, '#9ad0f5', 1.6); arrow(PX + npr * L.Sc - 4, yMid, PX + npr * L.Sc - 4 - len, yMid, '#9ad0f5', 1.6);
+      ctx.globalAlpha = 1; ctx.fillStyle = '#9ad0f5'; ctx.fillText(`轴向拉伸 +${(eff.s * 100).toFixed(1)} %`, PX + npr * L.Sc - 150, PX + 14); }
+
+    // ---- scale bar, colorbar
+    ctx.fillStyle = '#fff'; ctx.fillRect(PX + 10, PX + L.H * L.Sc - 14, sx, 2); ctx.font = '11px sans-serif'; ctx.fillStyle = '#ddd';
+    ctx.fillText('1 mm', PX + 10, PX + L.H * L.Sc - 18); ctx.fillText('0', PX + 10 + sx, PX + L.H * L.Sc - 18);
+    ctx.fillStyle = '#9aa5b1'; ctx.fillText(`轴向 ${ (ax * 1e3).toFixed(2)} µm/px，横向 ${(lat * 1e3).toFixed(1)} µm/px，位移 ×${k < 10 ? k.toFixed(1) : k.toFixed(0)}`, PX + 60, PX + L.H * L.Sc - 18);
+    ctx.save(); ctx.fillStyle = 'rgba(230,233,238,0.85)'; ctx.font = '12px sans-serif'; ctx.textAlign = 'left';
+    ctx.translate(PX + 14, PX + L.H * L.Sc * 0.26); ctx.rotate(-Math.PI / 2); ctx.fillText('↑ 眼内（玻璃体） ｜ 深度 ｜ ↓ 眼壁', 0, 0); ctx.restore();
+    ctx.fillStyle = 'rgba(230,233,238,0.85)'; ctx.font = '12px sans-serif'; ctx.textAlign = 'right'; ctx.fillText('沿黄斑中心凹的横向位置（约 5.8 mm）→', PX + npr * L.Sc - 6, PX + L.H * L.Sc - 18);
+    if (mode !== 'layer') drawColorbar(L, info, vDisp);
+    else drawLayerLegend(L);
+
+    // ---- readouts (throttled)
+    if (!S.anim || now - S.loadT > 120) { S.sc = DE.scalars(c, st); updateReadouts(eff, eff.f); S.loadT = now; }
+    $('animfill').style.width = (eff.active ? eff.f * 100 : 0) + '%';
+  }
+
+  // ------------------------------------------------------------------ optic nerve head (axisymmetric)
+  function onhField(mode, c, st, e) {
+    if (mode === 'disp') { let sx = 0, sy = 0; for (let q = 0; q < 4; q++) { const n = c.elems[4 * e + q]; sx += st.u[2 * n]; sy += st.u[2 * n + 1]; } return 250 * Math.hypot(sx, sy); }
+    const inv = DE.onhInvariants(c, st, e);
+    return mode === 'tmax' ? 1e3 * inv.tmax : mode === 'gmax' ? 100 * inv.eps1 : mode === 'eyy' ? 100 * inv.ezz : inv.vm;
+  }
+  const ONH_MODE_INFO = { tmax: { signed: false, unit: 'Pa', label: '最大剪应力 τmax' }, gmax: { signed: false, unit: '%', label: '主应变 ε1' },
+    eyy: { signed: true, unit: '%', label: '轴向应变 εzz（负 = 压缩）' }, vm: { signed: false, unit: 'kPa', label: 'von Mises 应力' }, disp: { signed: false, unit: 'µm', label: '位移 |u|（真实值）' } };
+
+  function drawOnh(now) {
+    const c = S.c, hdr = S.case, M = c.M, N = c.N, eff = effective(now), st = DE.combine(c, eff.p, eff.s, 0, S.st), u = st.u, X = c.arr.X, Y0 = c.arr.Y0;
+    const rShow = S.full ? c.rOuter * 1.03 : 2.6;
+    let zMax = 0; for (let n = 0; n < N; n++) zMax = Math.max(zMax, Y0[n]);
+    const TOP_H = PX + 52, cssW = Math.max(640, $('view').clientWidth || 900), Sc = (cssW - 2 * PX - CBW) / (2 * rShow), cssH = zMax * Sc + TOP_H + PX + 28, dpr = window.devicePixelRatio || 1;
+    cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr); cv.style.height = cssH + 'px'; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
+    let md = 0; for (let n = 0; n < 2 * N; n++) md = Math.max(md, Math.abs(u[n]));
+    let k = S.exag;
+    if (S.exagAuto) {
+      k = Math.min(300, Math.max(1, 0.08 * zMax * Sc / Math.max(md * Sc, 1e-12)));
+      $('exag').value = Math.round(100 * Math.log10(Math.min(k, 60)) / Math.log10(60)); $('exag_v').textContent = '×' + (k < 10 ? k.toFixed(1) : k.toFixed(0)) + '（自动）';
+    }
+    const xc = PX + rShow * Sc;
+    const TOP = TOP_H;
+    const RX = n => xc + (X[n] + k * u[2 * n]) * Sc, LX = n => xc - (X[n] + k * u[2 * n]) * Sc, PY = n => TOP + (Y0[n] + k * u[2 * n + 1]) * Sc;
+    // elements (clipped to the displayed radius so that the legend stays free)
+    ctx.save(); ctx.beginPath(); ctx.rect(PX - 1, 0, 2 * rShow * Sc + 2, cssH); ctx.clip();
+    const mode = S.mode, info = ONH_MODE_INFO[mode];
+    let vals = null, vDisp = 1;
+    if (mode !== 'layer') {
+      vals = new Float32Array(M); let vmax = 0, nSoft = 0;
+      const soft = c.regionIds.PPS, pia = c.regionIds.PIA;                 // display range from the soft tissues (PNT, LC, ON)
+      for (let e = 0; e < M; e++) { let v = onhField(mode, c, st, e); if (info.signed) v = Math.abs(v); vals[e] = v; if (c.layer[e] !== soft && c.layer[e] !== pia) { nSoft++; if (v > vmax) vmax = v; } }
+      const nb = 64, hist = new Int32Array(nb);
+      for (let e = 0; e < M; e++) if (c.layer[e] !== soft && c.layer[e] !== pia) hist[Math.min(nb - 1, Math.floor(vals[e] / vmax * nb))]++;
+      let acc = 0, bmax = nb - 1; for (let b = 0; b < nb; b++) { acc += hist[b]; if (acc >= 0.99 * nSoft) { bmax = b; break; } }
+      vDisp = Math.max(vmax * (bmax + 1) / nb, 1e-12);
+    }
+    const NB = 32, paths = [], pathsL = [], regPaths = {}, regPathsL = {};
+    for (let i = 0; i < NB; i++) { paths.push(new Path2D()); pathsL.push(new Path2D()); }
+    for (let e = 0; e < M; e++) {
+      let p, pl;
+      if (mode === 'layer') { const r = c.layer[e]; (regPaths[r] = regPaths[r] || new Path2D()); (regPathsL[r] = regPathsL[r] || new Path2D()); p = regPaths[r]; pl = regPathsL[r]; }
+      else { const v = info.signed ? onhField(mode, c, st, e) : vals[e]; const idx = Math.max(0, Math.min(NB - 1, Math.floor(info.signed ? (v / vDisp + 1) / 2 * NB : v / vDisp * NB))); p = paths[idx]; pl = pathsL[idx]; }
+      const n0 = c.elems[4 * e], n1 = c.elems[4 * e + 1], n2 = c.elems[4 * e + 2], n3 = c.elems[4 * e + 3];
+      p.moveTo(RX(n0), PY(n0)); p.lineTo(RX(n1), PY(n1)); p.lineTo(RX(n2), PY(n2)); p.lineTo(RX(n3), PY(n3)); p.closePath();
+      pl.moveTo(LX(n0), PY(n0)); pl.lineTo(LX(n1), PY(n1)); pl.lineTo(LX(n2), PY(n2)); pl.lineTo(LX(n3), PY(n3)); pl.closePath();
+    }
+    const { ov, g: og } = overlay({ dpr });
+    if (mode === 'layer') { for (const r in regPaths) { og.fillStyle = DE.LAYER_COLORS[hdr.regions[r]]; og.fill(regPaths[r]); og.fill(regPathsL[r]); } composite(og, ov, 0.9); }
+    else { for (let i = 0; i < NB; i++) { const col = info.signed ? DE.diverging(-1 + 2 * (i + 0.5) / NB) : DE.turbo(i / (NB - 1)); og.fillStyle = `rgb(${(col[0] * 255) | 0},${(col[1] * 255) | 0},${(col[2] * 255) | 0})`; og.fill(paths[i]); og.fill(pathsL[i]); } composite(og, ov, 0.78); }
+    // structural lines (deformed solid, undeformed dashed)
+    const poly = (ids, deform, xf, style, w, dash) => { ctx.setLineDash(dash || []); ctx.strokeStyle = style; ctx.lineWidth = w; ctx.beginPath();
+      for (let i = 0; i < ids.length; i++) { const n = ids[i]; if (n < 0) continue; const x = deform ? xf(n) : (xf === RX ? xc + X[n] * Sc : xc - X[n] * Sc), y = deform ? PY(n) : TOP + Y0[n] * Sc; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); ctx.setLineDash([]); };
+    const L = c.lines;
+    if (S.showRef) { for (const [ids, st_, w] of [[L.surfTop, 'rgba(200,200,200,0.5)', 1], [L.postLc, 'rgba(232,197,71,0.45)', 1], [L.lcTop, 'rgba(232,197,71,0.45)', 1], [L.canalWall, 'rgba(200,200,200,0.4)', 1], [L.piaOuter, 'rgba(200,200,200,0.4)', 1]]) { poly(ids, false, RX, st_, w, [4, 4]); poly(ids, false, LX, st_, w, [4, 4]); } }
+    poly(L.surfTop, true, RX, 'rgba(255,255,255,0.95)', 1.6); poly(L.surfTop, true, LX, 'rgba(255,255,255,0.95)', 1.6);
+    for (const ids of [L.lcTop, L.postLc]) { poly(ids, true, RX, '#e8c547', 1.6); poly(ids, true, LX, '#e8c547', 1.6); }
+    for (const ids of [L.canalWall, L.piaOuter, L.outer]) { poly(ids, true, RX, 'rgba(255,255,255,0.7)', 1); poly(ids, true, LX, 'rgba(255,255,255,0.7)', 1); }
+    // region labels
+    ctx.font = '12px sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = '#fff';
+    for (const r in S.cent) { const [sr, sz, n] = S.cent[r]; ctx.fillText(hdr.regions[r], xc + (sr / n) * Sc + 4, TOP + (sz / n) * Sc + 4); }
+    // pressure arrows
+    const arrow = (x0, y0, x1, y1, col, w) => { const ang = Math.atan2(y1 - y0, x1 - x0), hl = 7; ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = w;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x1, y1);
+      ctx.lineTo(x1 - hl * Math.cos(ang - 0.45), y1 - hl * Math.sin(ang - 0.45)); ctx.lineTo(x1 - hl * Math.cos(ang + 0.45), y1 - hl * Math.sin(ang + 0.45)); ctx.closePath(); ctx.fill(); };
+    if (eff.p > 0.2) { const len = 10 + 36 * eff.p / 60; ctx.globalAlpha = 0.85;
+      for (let i = 2; i < L.surfTop.length - 2; i += 5) { const n = L.surfTop[i]; if (n < 0 || X[n] > rShow) continue; const y = PY(n); arrow(RX(n), y - len - 3, RX(n), y - 3, '#5fd3ff', 1.5); arrow(LX(n), y - len - 3, LX(n), y - 3, '#5fd3ff', 1.5); }
+      ctx.globalAlpha = 1; ctx.fillStyle = '#5fd3ff'; ctx.fillText(`IOP ${eff.p.toFixed(1)} mmHg ↓`, PX + 8, PX + 14); }
+    if (eff.s > 0.2) { const len = 8 + 30 * eff.s / 30; ctx.globalAlpha = 0.85;
+      for (let i = 1; i < L.postLc.length - 1; i += 4) { const n = L.postLc[i]; if (n < 0) continue; const y = PY(n); arrow(RX(n), y + len + 3, RX(n), y + 3, '#b48cff', 1.5); arrow(LX(n), y + len + 3, LX(n), y + 3, '#b48cff', 1.5); }
+      for (let i = 1; i < L.piaOuter.length; i += 3) { const n = L.piaOuter[i]; if (n < 0) continue; const x = RX(n), y = PY(n); arrow(x + len + 3, y, x + 3, y, '#b48cff', 1.5); arrow(LX(n) - len - 3, y, LX(n) - 3, y, '#b48cff', 1.5); }
+      ctx.globalAlpha = 1; ctx.fillStyle = '#b48cff'; ctx.fillText(`CSFP ${eff.s.toFixed(1)} mmHg ↑ (作用于筛板后表面与软脑膜)`, PX + 150, PX + 14); }
+    ctx.restore();
+    // scale bar, colour scale
+    ctx.fillStyle = '#fff'; ctx.fillRect(PX + 10, TOP + zMax * Sc + 12, Sc, 2); ctx.font = '11px sans-serif'; ctx.fillStyle = '#ddd'; ctx.textAlign = 'left';
+    ctx.fillText('1 mm', PX + 10, TOP + zMax * Sc + 9);
+    ctx.fillStyle = '#9aa5b1'; ctx.fillText(`轴对称模型（左半为镜像）· 位移 ×${k < 10 ? k.toFixed(1) : k.toFixed(0)}${S.exagAuto ? '（自动）' : ''} · TLP = IOP − CSFP`, PX + 60, TOP + zMax * Sc + 9);
+    if (mode !== 'layer') drawColorbar({ W: 2 * rShow, Sc, H: zMax, top: TOP }, info, vDisp); else drawOnhLegend({ W: 2 * rShow, Sc, top: TOP });
+    if (!S.anim || now - S.loadT > 120) { S.sc = DE.scalars(c, st); updateReadouts(eff, eff.f); S.loadT = now; }
+    $('animfill').style.width = (eff.active ? eff.f * 100 : 0) + '%';
+  }
+  function drawOnhLegend(L) {
+    const x0 = PX + L.W * L.Sc + 18, y0 = L.top || PX + 30, names = S.case.regions, desc = LAYER_DESC;
+    ctx.font = '11.5px sans-serif'; ctx.textAlign = 'left';
+    names.forEach((nm, i) => { ctx.fillStyle = DE.LAYER_COLORS[nm]; ctx.fillRect(x0, y0 + i * 30, 14, 14); ctx.fillStyle = '#ddd'; ctx.fillText(nm, x0 + 20, y0 + 12 + i * 30);
+      ctx.fillStyle = '#8d98a5'; ctx.font = '10px sans-serif'; ctx.fillText(desc[nm] || '', x0 + 20, y0 + 24 + i * 30); ctx.font = '11.5px sans-serif'; });
+  }
+
+  function drawColorbar(L, info, vDisp) {
+    const x0 = PX + L.W * L.Sc + 18, y0 = (L.top || PX) + 30, h = L.H * L.Sc - 60, w = 14, NB = 32;
+    for (let i = 0; i < NB; i++) { const col = info.signed ? DE.diverging(-1 + 2 * (i + 0.5) / NB) : DE.turbo(i / (NB - 1));
+      ctx.fillStyle = `rgb(${(col[0] * 255) | 0},${(col[1] * 255) | 0},${(col[2] * 255) | 0})`; ctx.fillRect(x0, y0 + h - (i + 1) * h / NB, w, h / NB + 0.5); }
+    ctx.fillStyle = '#ddd'; ctx.font = '11px sans-serif'; ctx.textAlign = 'left';
+    const fmt = (v, unit) => { if (unit === 'Pa' && v >= 1000) return fmt(v / 1000, 'kPa'); if (unit === 'kPa' && v >= 1000) return fmt(v / 1000, 'MPa');
+      if (unit === 'µm' && v >= 1000) return fmt(v / 1000, 'mm'); return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + ' ' + unit; };
+    ctx.fillText('≤ ' + (info.signed ? '+' : '') + fmt(vDisp, info.unit), x0 + w + 4, y0 + 10);
+    ctx.fillText(info.signed ? '−' + fmt(vDisp, info.unit) : '0', x0 + w + 4, y0 + h);
+    if (info.signed) ctx.fillText('0', x0 + w + 4, y0 + h / 2 + 4);
+    ctx.save(); ctx.translate(x0 - 12, y0 + h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.fillStyle = '#bbb'; ctx.fillText(info.label, 0, -w - 6); ctx.restore();
+  }
+  function drawLayerLegend(L) {
+    const hdr = S.case, x0 = PX + L.W * L.Sc + 18, y0 = PX + 30, C = DE.LAYER_COLORS;
+    ctx.font = '11.5px sans-serif'; ctx.textAlign = 'left';
+    const items = hdr.layers.map((k, i) => [k === 'GCC' ? 'GCL+IPL' : k.replace('_', ' '), LAYER_DESC[k] || '', C[k]]);
+    if (hdr.reference.iop15.cyst_wall_taumax_peak_Pa > 0) items.push(['液体 (fluid)', LAYER_DESC.FLUID, C.FLUID]);
+    if (S.showSclera) { items.push(['脉络膜 (虚拟)', LAYER_DESC.CHOROID, C.CHOROID]); items.push(['巩膜 (虚拟)', LAYER_DESC.SCLERA, C.SCLERA]); }
+    items.forEach(([name, sub, col], i) => {
+      ctx.fillStyle = col; ctx.fillRect(x0, y0 + i * 30, 14, 14); ctx.fillStyle = '#ddd'; ctx.fillText(name, x0 + 20, y0 + 12 + i * 30);
+      ctx.fillStyle = '#8d98a5'; ctx.font = '10px sans-serif'; ctx.fillText(sub, x0 + 20, y0 + 24 + i * 30); ctx.font = '11.5px sans-serif'; });
+  }
+
+  // ------------------------------------------------------------------ readouts + chart
+  function updateReadouts(eff, f) {
+    const sc = S.sc; if (!sc) return;
+    S._effP = eff.p; S._effC = eff.s;
+    if (S.c.kind === 'onh') return updateReadoutsOnh(eff, f);
+    const pct = v => (v >= 0 ? '+' : '') + v.toFixed(2) + ' %';
+    $('r_ret').innerHTML = pct(sc.retinaPct) + '<small>ILM→BM</small>';
+    $('r_ilm').innerHTML = (sc.ilmV_um >= 0 ? '+' : '') + sc.ilmV_um.toFixed(1) + '<small>µm（向下为正）</small>';
+    $('r_if').textContent = fmtPa(sc.ifaceMaxPeak);
+    $('r_if_b').textContent = S.case.boundaries[sc.ifaceMaxB];
+    $('r_cyst').innerHTML = S.case.reference.iop15.cyst_wall_taumax_peak_Pa > 0 ? fmtPa(sc.cystPeakPa) : '无囊样液体';
+    $('r_gmax').innerHTML = sc.gmaxPct.toFixed(2) + '<small>%</small>';
+    $('r_ch').innerHTML = pct(sc.choroidPct) + '<small> / </small>' + pct(sc.scleraPct);
+    const hdr = S.case, rows = [];
+    hdr.layers.forEach((k, i) => { const v = sc.layerPct[i], w = Math.min(50, Math.abs(v) / 15 * 50);
+      rows.push(`<tr><td class="sw"><i style="background:${DE.LAYER_COLORS[k]}"></i>${k === 'GCC' ? 'GCL+IPL' : k.replace('_', ' ')}</td>
+        <td class="bar"><div class="bar-track"><div class="bar-fill" style="left:${v >= 0 ? 50 : 50 - w}%;width:${w}%;background:${v >= 0 ? '#ff8a65' : '#5fd3ff'}"></div></div></td>
+        <td class="num">${(v >= 0 ? '+' : '') + v.toFixed(2)} %</td></tr>`); });
+    $('layertable').innerHTML = rows.join('');
+    $('eff').textContent = eff.active ? `动画中：IOP ${eff.p.toFixed(1)} mmHg，拉伸 ${(eff.s * 100).toFixed(1)} %，ERM ${(eff.a * 100).toFixed(1)} %（${Math.round(f * 100)} %）` : '';
+    const tmp = DE.newState(S.c), s = S.s, a = S.a;
+    const A = DE.scalars(S.c, DE.combine(S.c, 0, s, a, tmp)), B = DE.scalars(S.c, DE.combine(S.c, 60, s, a, tmp));
+    drawChartGeneric(S.case.layers.map((k, i) => ({ y0: A.layerPct[i], y60: B.layerPct[i], col: DE.LAYER_COLORS[k], w: 1.2 }))
+      .concat([{ y0: A.retinaPct, y60: B.retinaPct, col: '#ffffff', w: 2.2 }]), sc.retinaPct, '%', '视网膜');
+  }
+  function updateReadoutsOnh(eff, f) {
+    const sc = S.sc, c = S.c, st = S.st, sgn = v => (v >= 0 ? '+' : '') + v;
+    $('r_ret').innerHTML = sgn(sc.tlp.toFixed(1)) + '<small>mmHg</small>';
+    $('r_ilm').innerHTML = sgn(sc.lcPostDispUm.toFixed(1)) + '<small>µm（向后为正）· 巩膜管扩张 ' + sgn(sc.canalExpUm.toFixed(1)) + ' µm</small>';
+    $('r_if').innerHTML = sc.lcEps1PeakPct.toFixed(2) + '<small>%</small>'; $('r_if_b').textContent = '均值 ' + sc.lcEps1MeanPct.toFixed(2) + ' %';
+    $('r_cyst').innerHTML = fmtPa(sc.lcShearPeakPa) + '<small>均值 ' + fmtPa(sc.lcShearMeanPa) + '</small>';
+    $('r_gmax').textContent = fmtPa(sc.insShearPa);
+    $('r_ch').innerHTML = sc.lcEps1MeanPct.toFixed(2) + '<small>% / </small>' + sc.pntEps1PeakPct.toFixed(2) + '<small>%</small>';
+    const agg = {};
+    for (let e = 0; e < c.M; e++) { const r = c.layer[e]; const a = agg[r] = agg[r] || { n: 0, t: 0, e1: 0, e1p: -Infinity }; const inv = DE.onhInvariants(c, st, e); a.n++; a.t += inv.tmax; a.e1 += inv.eps1; a.e1p = Math.max(a.e1p, inv.eps1); }
+    $('layertable').innerHTML = S.case.regions.map((nm, r) => { const a = agg[r]; if (!a) return ''; const t = 1e3 * a.t / a.n, e1 = 100 * a.e1 / a.n, e1p = 100 * a.e1p, w = Math.min(50, t / 20 * 50);
+      return `<tr><td class="sw"><i style="background:${DE.LAYER_COLORS[nm]}"></i>${nm}</td><td class="bar"><div class="bar-track"><div class="bar-fill" style="left:0;width:${w}%;background:#b48cff"></div></div></td>
+        <td class="num">${fmtPa(t)} · ε₁ ${e1.toFixed(2)} % (峰 ${e1p.toFixed(2)})</td></tr>`; }).join('');
+    $('eff').textContent = eff.active ? `动画中：IOP ${eff.p.toFixed(1)} mmHg，CSFP ${eff.s.toFixed(1)} mmHg（${Math.round(f * 100)} %）` : '';
+    const tmp = DE.newState(c), csfs = [0, eff.s, 20], cols = ['#5a5a6e', '#ffb347', '#b48cff'];
+    const series = csfs.map((cf, i) => ({ y0: DE.scalars(c, DE.combine(c, 0, cf, 0, tmp)).lcPostDispUm, y60: DE.scalars(c, DE.combine(c, 60, cf, 0, tmp)).lcPostDispUm, col: cols[i], w: i === 1 ? 2.4 : 1.4 }));
+    drawChartGeneric(series, sc.lcPostDispUm, 'µm', `CSFP ${eff.s.toFixed(0)}`);
+  }
+  // straight lines y(p) = y0 + p/60 (y60 - y0) over IOP 0..60; unit labels the y axis
+  function drawChartGeneric(series, yNow, unit, label) {
+    const ch = $('chart'), dpr = window.devicePixelRatio || 1, Wc = ch.clientWidth, Hc = ch.clientHeight;
+    ch.width = Wc * dpr; ch.height = Hc * dpr; const g = ch.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, Wc, Hc); g.font = '10.5px sans-serif';
+    const m = [44, 8, 10, 20], x0 = m[0], x1 = Wc - m[1], y0 = m[2], y1 = Hc - m[3], pA = 0, pB = 60;
+    const vals = series.flatMap(s => [s.y0, s.y60]).concat([yNow, 0]);
+    let lo = Math.min(...vals), hi = Math.max(...vals); if (hi - lo < 1) hi = lo + 1; const pad = 0.08 * (hi - lo); lo -= pad; hi += pad;
+    const X = p => x0 + (p - pA) / (pB - pA) * (x1 - x0), Y = v => y1 - (v - lo) / (hi - lo) * (y1 - y0);
+    g.strokeStyle = '#2a323b'; g.lineWidth = 1; for (let p = 0; p <= 60; p += 10) { g.beginPath(); g.moveTo(X(p), y0); g.lineTo(X(p), y1); g.stroke(); g.fillStyle = '#9aa5b1'; g.textAlign = 'center'; g.fillText(p, X(p), y1 + 13); }
+    const step = (hi - lo) > 20 ? 10 : (hi - lo) > 5 ? 2 : (hi - lo) > 2 ? 0.5 : 0.1;
+    g.textAlign = 'right'; for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) { g.beginPath(); g.moveTo(x0, Y(v)); g.lineTo(x1, Y(v)); g.stroke(); g.fillStyle = '#9aa5b1'; g.fillText((step < 1 ? v.toFixed(1) : v.toFixed(0)) + (unit === '%' ? '%' : ''), x0 - 4, Y(v) + 3); }
+    g.strokeStyle = '#555'; g.beginPath(); g.moveTo(x0, Y(0)); g.lineTo(x1, Y(0)); g.stroke();
+    for (const s of series) { g.strokeStyle = s.col; g.lineWidth = s.w; g.beginPath(); g.moveTo(X(pA), Y(s.y0)); g.lineTo(X(pB), Y(s.y60)); g.stroke(); }
+    const pNow = S._effP;
+    if (pNow != null) { g.fillStyle = '#ffb347'; g.beginPath(); g.arc(X(pNow), Y(yNow), 4, 0, 6.283); g.fill(); g.fillStyle = '#ffb347'; g.textAlign = 'left'; g.fillText(label, X(pNow) + 7, Y(yNow) - 5); }
+    g.fillStyle = '#9aa5b1'; g.textAlign = 'center'; g.fillText('眼压 (mmHg)', (x0 + x1) / 2, Hc - 2);
+  }
+
+  // ------------------------------------------------------------------ orientation schematic
+  const LAYER_DESC = { RNFL: '神经纤维层（轴突）', GCC: '神经节细胞 + 内丛状层', INL: '双极细胞等胞体层', OPL: '外丛状层（突触）', ONL_ISM: '光感受器胞体 + 内节',
+    ISE: '椭圆体带（光感受器）', OS_RPE: '光感受器外节 + 色素上皮', ONL: '光感受器胞体', IS: '光感受器内节', OS: '光感受器外节', RPE: '视网膜色素上皮（图中的亮带）',
+    FLUID: '囊样水肿：视网膜内积液（图中黑色区）', CHOROID: '脉络膜（血管层）', SCLERA: '巩膜（眼外壁，白色部分）',
+    PNT: '筛板前神经组织', LC: '筛板（胶原板）', PPS: '视盘旁巩膜', ON: '筛板后视神经', PIA: '软脑膜' };
+  function drawOrientation(onh) {
+    const cv2 = $('orient'), dpr = window.devicePixelRatio || 1, W = cv2.clientWidth || 320, H = 185;
+    cv2.width = W * dpr; cv2.height = H * dpr; cv2.style.height = H + 'px'; const g = cv2.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H); g.font = '11px sans-serif'; g.textAlign = 'center';
+    const cx = Math.min(W * 0.60, W - 150), cy = 92, r = 50;
+    // globe wall, anterior segment (cornea + lens), optic nerve
+    g.fillStyle = '#3a2f3f'; g.beginPath(); g.arc(cx, cy, r, 0, 6.283); g.fill();
+    g.fillStyle = '#15181d'; g.beginPath(); g.arc(cx, cy, r - 4, 0, 6.283); g.fill();
+    g.strokeStyle = '#9aa5b1'; g.lineWidth = 1; g.beginPath(); g.arc(cx, cy, r, 0, 6.283); g.stroke();
+    g.fillStyle = '#dfe6ee'; g.beginPath(); g.ellipse(cx - r + 4, cy, 7, 16, 0, 0, 6.283); g.fill();
+    g.fillStyle = '#2a323b'; g.beginPath(); g.arc(cx, cy, r + 3, -0.42, 0.42); g.lineTo(cx + r + 30, cy + 10); g.lineTo(cx + r + 30, cy - 10); g.closePath(); g.fill();
+    g.strokeStyle = '#555'; g.beginPath(); g.moveTo(cx + r, cy - 9); g.lineTo(cx + r + 30, cy - 10); g.moveTo(cx + r, cy + 9); g.lineTo(cx + r + 30, cy + 10); g.stroke();
+    // macula at the posterior pole and the OCT slice (tangent to the globe)
+    const mx = cx + r - 2, my = cy;
+    g.fillStyle = '#e8c547'; g.beginPath(); g.arc(mx, my, 3.5, 0, 6.283); g.fill();
+    g.strokeStyle = '#ffb347'; g.lineWidth = 4; g.beginPath(); g.moveTo(mx + 2, my - 26); g.lineTo(mx + 2, my + 26); g.stroke();
+    // light path from the cornea through the vitreous to the macula
+    g.strokeStyle = '#5fd3ff'; g.lineWidth = 1.5; g.setLineDash([5, 4]); g.beginPath(); g.moveTo(cx - r + 14, cy); g.lineTo(mx - 6, my); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#5fd3ff'; g.beginPath(); g.moveTo(mx - 5, my); g.lineTo(mx - 13, my - 4); g.lineTo(mx - 13, my + 4); g.closePath(); g.fill();
+    // labels (kept apart)
+    g.textAlign = 'right'; g.fillStyle = '#c9d1da'; g.fillText('角膜 / 晶状体', cx - r - 12, cy - 6); g.fillStyle = '#9aa5b1'; g.fillText('（光从这里进入）', cx - r - 12, cy + 10);
+    g.fillStyle = '#ffb347'; g.fillText(onh ? '视神经头（本图）' : 'B-scan 切片（本图）', mx - 6, cy - 34);
+    g.textAlign = 'center'; g.fillStyle = '#9aa5b1'; g.fillText('玻璃体（眼内空腔）', cx - 8, cy + 36);
+    g.fillText('眼壁：视网膜 + 脉络膜 + 巩膜（本图下方）', cx - 10, cy + r + 16);
+    g.textAlign = 'left'; g.fillStyle = '#e8c547'; g.fillText('黄斑 / 中心凹', mx - 20, cy + 46);
+    g.fillStyle = '#9aa5b1'; g.fillText('视神经', cx + r + 4, cy - 16);
+    if (onh) $('orient_txt').innerHTML = '本图是<b>视神经头</b>的子午剖面（把眼球沿视神经轴线剖开），左右对称，只建了一半再镜像。中央金色的<strong>筛板</strong>是视神经穿过眼壁处的多孔胶原板；上方蓝色箭头 = 眼压从玻璃体一侧压入，下方紫色箭头 = 脑脊液压从视神经一侧顶回，两者之差就是跨筛板压差。';
+    else $('orient_txt').innerHTML = '本图是沿黄斑中心凹的一条<strong>竖直剖面</strong>（像把眼球切开看切面），不是眼底照片那种正面观。<b>上 = 眼内</b>（玻璃体，OCT 光从上方射入），<b>下 = 眼壁外层</b>（巩膜，再往下就是眼眶）。横向约 5.8 mm；真实视网膜只有 0.3–0.5 mm 厚，为了能看清被纵向拉伸了约 3 倍。图像亮 = 反射强（色素上皮、神经纤维层），暗 = 积液或弱反射。';
+  }
+
+  // ------------------------------------------------------------------ loop
+  function frame(now) {
+    if (!S.c || (S.c.kind !== 'onh' && S.showImg && !S.img)) { requestAnimationFrame(frame); return; }
+    const active = S.anim && S.anim.mode;
+    if (S.dirty || active) { draw(now); S.dirty = false; }
+    requestAnimationFrame(frame);
+  }
+  window.addEventListener('resize', () => { S.dirty = true; });
+  if (window.DE_CASES && window.DE_CASES.length) {
+    const q = new URLSearchParams(location.search), want = q.get('case');
+    loadCase(window.DE_CASES.some(cs => cs.id === want) ? want : window.DE_CASES[0].id);
+    if (want) $('case').value = want;
+    // optional initial state for shareable links: ?iop=45&str=5&erm=10&mode=tmax&exag=20
+    const exagToSlider = v => v <= 1 ? 0 : Math.round(100 * Math.log10(v) / Math.log10(60));
+    for (const [k, id] of [['iop', 'iop'], ['str', 'str'], ['erm', 'erm']]) if (q.has(k)) { $(id).value = q.get(k); $(id).dispatchEvent(new Event('input')); }
+    if (q.has('exag')) { $('exag').value = exagToSlider(+q.get('exag')); $('exag').dispatchEvent(new Event('input')); }
+    if (q.has('mode')) { const r = document.querySelector(`#modes input[value="${q.get('mode')}"]`); if (r) { r.checked = true; S.mode = q.get('mode'); } }
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

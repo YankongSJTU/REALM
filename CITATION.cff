@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use REALM, please cite the manuscript (in preparation) and this repository."
+title: "REALM: retinal end-to-end automated layered mechanics"
+type: software
+authors:
+  - family: "REALM authors"
+version: "0.1.0"
+date-released: "2026-12-31"
+license: MIT
+repository-code: "https://github.com/YankongSJTU/REALM"

@@ -1,0 +1,16 @@
+# core (demo, meshing, 2-D / 3-D FEM, figures)
+numpy>=1.24
+scipy>=1.10
+pandas>=2.0
+matplotlib>=3.7
+PyYAML>=6.0
+scikit-image>=0.21
+pyamg>=5.0            # AMG-preconditioned CG for the 3-D volumes
+Pillow>=10.0
+# segmentation network: training / inference
+torch>=2.1
+timm>=0.9
+segmentation-models-pytorch>=0.3.3
+# data preparation only
+tifffile>=2023.1
+opencv-python-headless>=4.8

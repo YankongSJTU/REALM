@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+# data, trained models and results are not part of the repository
+data/
+runs/
+results/
+cache/
+logs/
+demo/output/
+*.pt
+*.pth
+*.npz
+!demo/data/demo_bscan.npz
+# the demo case is the only viewer data in git
+webviewer/data/*
+webviewer3d/data/*
+!webviewer/data/index.js
+!webviewer/data/demo_synthetic.js
+!webviewer3d/data/index3d.js
+!webviewer3d/data/synthetic_healthy_fovea_3d.js
+*.docx
+*.pdf

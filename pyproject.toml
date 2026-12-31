@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "realm-digeye"
+version = "0.1.0"
+description = "REALM: retinal end-to-end automated layered mechanics - OCT layer segmentation to a layered finite-element model of the retina"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "scipy>=1.10", "pandas>=2.0", "matplotlib>=3.7", "PyYAML>=6.0", "scikit-image>=0.21", "pyamg>=5.0", "Pillow>=10.0"]
+
+[project.optional-dependencies]
+seg = ["torch>=2.1", "timm>=0.9", "segmentation-models-pytorch>=0.3.3"]
+data = ["tifffile", "opencv-python-headless"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
